@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# ── Project metadata ──────────────────────────────────────────────────────────
+[project]
+name = "404-debug"
+version = "0.2.0"
+description = "AI-powered CLI that intercepts compiler errors, tracks project error history, and explains them — built for the 404 Squad."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "Umer", email = "umerfraz2005@gmail.com" }]
+keywords = ["cli", "debugging", "ai", "developer-tools", "error-analysis", "education", "graph"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Debuggers",
+    "Topic :: Education",
+]
+
+# ── Runtime dependencies ──────────────────────────────────────────────────────
+dependencies = [
+    "typer>=0.12.0",          # CLI framework with rich integration
+    "rich>=13.7.0",            # Terminal rendering (markdown, panels, spinners)
+    "litellm>=1.40.0",         # Unified interface to 100+ LLM providers
+    "platformdirs>=4.2.0",     # Cross-platform config/data directory resolution
+    "pyfiglet>=1.0.2",         # ASCII art text banners
+]
+
+# ── Optional / dev dependencies ───────────────────────────────────────────────
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.4.0",
+    "pyinstaller>=6.0.0",
+]
+
+# ── Entry points ─────────────────────────────────────────────────────────────
+# f404 works in both PowerShell and CMD.
+# 404  works in CMD only (PowerShell treats bare "404" as a number literal).
+[project.scripts]
+"f404" = "debug404.cli:main"
+"404"  = "debug404.cli:main"
+
+# ── Project URLs ──────────────────────────────────────────────────────────────
+[project.urls]
+"Homepage"    = "https://github.com/umerfraz2005/404-debug"
+"Bug Reports" = "https://github.com/umerfraz2005/404-debug/issues"
+
+# ── Setuptools: src layout ────────────────────────────────────────────────────
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ── Ruff ─────────────────────────────────────────────────────────────────────
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+
+# ── Pytest ────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts   = "-v --tb=short"
