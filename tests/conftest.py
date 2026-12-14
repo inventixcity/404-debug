@@ -2,6 +2,7 @@
 Shared pytest fixtures for the 404-debug test suite.
 """
 import pytest
+
 from debug404 import config as cfg
 
 

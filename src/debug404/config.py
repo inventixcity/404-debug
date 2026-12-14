@@ -137,7 +137,7 @@ def load_config() -> dict:
         raise FileNotFoundError(
             "No configuration found. Run `404 config init` to get started."
         )
-    with open(path, "r", encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         return json.load(fh)
 
 

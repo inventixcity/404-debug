@@ -19,11 +19,9 @@ Color / style contract
 from __future__ import annotations
 
 import shutil
-from typing import Literal
 
 import pyfiglet
 from rich import box
-from rich.columns import Columns
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel

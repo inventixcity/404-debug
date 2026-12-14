@@ -4,8 +4,6 @@ litellm.completion is mocked throughout to avoid real API calls in CI.
 """
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from debug404.ai import _MAX_DEEP_CHARS, _MAX_STDERR_CHARS, _TEMPERATURE, get_explanation
 
 MOCK_CONFIG = {

@@ -16,16 +16,15 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 
 @dataclass
 class ParsedError:
     error_type: str = "RuntimeError"
     language:   str = "unknown"
-    file_hint:  Optional[str] = None
-    line_hint:  Optional[int] = None
+    file_hint:  str | None = None
+    line_hint:  int | None = None
     summary:    str = ""
     fingerprint: str = ""    # short sha256 prefix for deduplication
 
@@ -35,13 +34,20 @@ class ParsedError:
 # Evaluated in order — first match wins.
 
 _PYTHON_FILE_LINE = re.compile(r'File "(.+?)", line (\d+)')
-_PYTHON_ERROR     = re.compile(r'^(\w+(?:Error|Exception|Warning|Interrupt|Signal|Exit|Fault)):?(.*)$', re.MULTILINE)
+_PYTHON_ERROR     = re.compile(
+    r'^(\w+(?:Error|Exception|Warning|Interrupt|Signal|Exit|Fault)):?(.*)$', re.MULTILINE
+)
 
 _CPP_ERROR        = re.compile(r'^(.+?):(\d+):\d+:\s+(?:fatal\s+)?error:\s+(.+)$', re.MULTILINE)
-_CPP_LINK_ERROR   = re.compile(r'undefined reference to|linker command failed|ld returned', re.IGNORECASE)
+_CPP_LINK_ERROR   = re.compile(
+    r'undefined reference to|linker command failed|ld returned', re.IGNORECASE
+)
 
 _JAVA_ERROR       = re.compile(r'^(.+?\.java):(\d+):\s+error:\s+(.+)$', re.MULTILINE)
-_JAVA_EXCEPT      = re.compile(r'^(?:Exception in thread ".+?"?\s+)?(\w+(?:\.\w+)*(?:Exception|Error))(?::\s+(.+))?$', re.MULTILINE)
+_JAVA_EXCEPT      = re.compile(
+    r'^(?:Exception in thread ".+?"?\s+)?(\w+(?:\.\w+)*(?:Exception|Error))(?::\s+(.+))?$',
+    re.MULTILINE,
+)
 
 _RUST_ERROR       = re.compile(r'^error\[?(E\d+)?\]?:\s+(.+)$', re.MULTILINE)
 _RUST_FILE        = re.compile(r'-->\s+(.+?):(\d+):')
@@ -50,7 +56,9 @@ _JS_ERROR         = re.compile(r'^(\w+(?:Error|Exception)):\s+(.+)$', re.MULTILI
 _JS_FILE_LINE     = re.compile(r'at\s+.+?\s+\((.+?):(\d+):\d+\)')
 
 _MAKE_ERROR       = re.compile(r'^make(?:\[\d+\])?: \*\*\* ', re.MULTILINE)
-_SEGFAULT         = re.compile(r'segmentation fault|segfault|core dumped|access violation', re.IGNORECASE)
+_SEGFAULT         = re.compile(
+    r'segmentation fault|segfault|core dumped|access violation', re.IGNORECASE
+)
 _OOM              = re.compile(r'out of memory|MemoryError|cannot allocate', re.IGNORECASE)
 
 
@@ -140,7 +148,8 @@ def parse_error(stderr: str, command: str) -> ParsedError:
         if m:
             code = m.group(1) or ""
             result.error_type = f"RustError{code}"
-            result.summary    = f"error{('[' + code + ']') if code else ''}: {m.group(2).strip()}"[:120]
+            label = f"error[{code}]" if code else "error"
+            result.summary    = f"{label}: {m.group(2).strip()}"[:120]
 
         mf = _RUST_FILE.search(stderr)
         if mf:
@@ -177,7 +186,7 @@ def parse_error(stderr: str, command: str) -> ParsedError:
 
     # ── Generic fallback ──────────────────────────────────────────────────────
     # Take the last non-empty line of stderr as the summary.
-    lines = [l.strip() for l in stderr.splitlines() if l.strip()]
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     result.summary = lines[-1][:120] if lines else "Non-zero exit"
     result.fingerprint = _make_fp("RuntimeError", None, None)
     return result
@@ -185,7 +194,7 @@ def parse_error(stderr: str, command: str) -> ParsedError:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _make_fp(error_type: str, file_hint: Optional[str], line_hint: Optional[int]) -> str:
+def _make_fp(error_type: str, file_hint: str | None, line_hint: int | None) -> str:
     """Short deterministic fingerprint for deduplication."""
     raw = f"{error_type}|{file_hint or ''}|{line_hint or ''}"
     return hashlib.sha256(raw.encode()).hexdigest()[:10]
@@ -197,11 +206,16 @@ def _basename(path: str) -> str:
 
 def _guess_language(command: str) -> str:
     cmd = command.lower()
-    if "python" in cmd:   return "python"
-    if "g++" in cmd or "gcc" in cmd: return "cpp"
-    if "javac" in cmd or "java " in cmd: return "java"
-    if "cargo" in cmd or "rustc" in cmd: return "rust"
-    if "node" in cmd or "npm" in cmd:  return "javascript"
+    if "python" in cmd:
+        return "python"
+    if "g++" in cmd or "gcc" in cmd:
+        return "cpp"
+    if "javac" in cmd or "java " in cmd:
+        return "java"
+    if "cargo" in cmd or "rustc" in cmd:
+        return "rust"
+    if "node" in cmd or "npm" in cmd:
+        return "javascript"
     return "unknown"
 
 

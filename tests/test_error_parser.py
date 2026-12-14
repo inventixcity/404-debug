@@ -1,8 +1,7 @@
 """
 Tests for error_parser.py — stderr classification.
 """
-import pytest
-from debug404.error_parser import parse_error, ParsedError
+from debug404.error_parser import ParsedError, parse_error
 
 
 class TestPythonErrors:

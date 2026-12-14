@@ -22,7 +22,6 @@ Command tree
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 import typer
@@ -32,34 +31,23 @@ from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.rule import Rule
 from rich.status import Status
 from rich.table import Table
-from rich.text import Text
 
-from debug404 import __author__, __org__, __version__
-from debug404 import ai
+from debug404 import __author__, __org__, __version__, ai, runner
 from debug404 import config as cfg
 from debug404 import graph as gph
-from debug404 import runner
 from debug404.error_parser import parse_error
 from debug404.ui import (
     S_DEEP,
-    S_ERROR,
-    S_FIXED,
-    S_INFO,
-    S_OPEN,
-    S_RECURRING,
-    S_SUCCESS,
-    S_WARNING,
     console,
     print_error,
+    print_error_exit,
     print_info,
+    print_run_header,
     print_step,
     print_success,
-    print_warning,
-    print_run_header,
-    print_error_exit,
     print_success_exit,
-    print_welcome_banner,
     print_version_banner,
+    print_welcome_banner,
     render_ai_response,
     render_graph_summary,
     render_graph_table,
@@ -103,7 +91,9 @@ def _version_callback(value: bool) -> None:
 
 @app.callback()
 def _root(
-    version: Optional[bool] = typer.Option(
+    # Typer evaluates these annotations at runtime, and `bool | None` is not
+    # valid at runtime on Python 3.9.
+    version: Optional[bool] = typer.Option(  # noqa: UP045
         None, "--version", "-v",
         help="Show version and attribution, then exit.",
         callback=_version_callback,
@@ -128,9 +118,9 @@ def info_cmd() -> None:
     table.add_row("Purpose",       "AI-powered error explainer for student developers")
     table.add_row("Providers",     "Groq (free) · Gemini · DeepSeek · OpenAI · Anthropic")
     table.add_row("Modes",
-                  f"[yellow]concept[/yellow] (why it broke)  ·  "
-                  f"[green]guide[/green] (step-by-step fix)  ·  "
-                  f"[magenta]deep[/magenta] (full project history)")
+                  "[yellow]concept[/yellow] (why it broke)  ·  "
+                  "[green]guide[/green] (step-by-step fix)  ·  "
+                  "[magenta]deep[/magenta] (full project history)")
     table.add_row("Graph file",    str(gph.graph_path()))
     table.add_row("Config file",   str(cfg.get_config_path()))
     console.print(
@@ -179,7 +169,7 @@ def _do_run(command: str, mode: str, silent: bool) -> None:
     parsed = parse_error(stderr_text, command)
     g = gph.load_graph()
 
-    deep_context: Optional[str] = None
+    deep_context: str | None = None
     if mode == "deep":
         deep_context = gph.build_deep_context(g, stderr_text, command)
 
@@ -266,8 +256,10 @@ def run_cmd(
 
     effective_mode = "deep" if deep else mode
     if effective_mode not in ("concept", "guide", "deep"):
-        print_error(f"Unknown mode '{effective_mode}'.  "
-                    "Choose [yellow]concept[/yellow], [green]guide[/green], or [magenta]deep[/magenta].")
+        print_error(
+            f"Unknown mode '{effective_mode}'.  Choose [yellow]concept[/yellow], "
+            "[green]guide[/green], or [magenta]deep[/magenta]."
+        )
         raise typer.Exit(code=1)
 
     # Fall back to config default if --mode wasn't explicitly passed
