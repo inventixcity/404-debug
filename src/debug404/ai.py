@@ -12,7 +12,7 @@ Token economy
 All text sent to the model is capped:
   • Normal mode:  stderr     ≤ 6 000 chars  → ~1 500 tokens
   • Deep mode:    graph ctx  ≤ 10 000 chars → ~2 500 tokens
-  • max_tokens   = 1 500 for all modes (ample for an explanation, cheap to generate)
+  • max_tokens   = 600 (concept/guide) or 1 000 (deep)
 
 The effective cost per call on Groq (free) is $0.
 On Gemini 2.5 Flash: roughly 4 000 input tokens × $0.15/1M ≈ $0.0006 per call.
@@ -29,6 +29,7 @@ from debug404.config import PROVIDERS
 # ── Caps ──────────────────────────────────────────────────────────────────────
 _MAX_STDERR_CHARS = 6_000
 _MAX_DEEP_CHARS   = 10_000
+_TEMPERATURE      = 0.4
 
 # ── Prompt templates ──────────────────────────────────────────────────────────
 
@@ -93,6 +94,26 @@ _DEEP_USER_TEMPLATE = """\
 """
 
 
+# ── Model call ────────────────────────────────────────────────────────────────
+
+def completion(**kwargs):
+    """
+    Call ``litellm.completion`` with ``kwargs``.
+
+    litellm takes a noticeable time to import, so it is only loaded here, the
+    first time an explanation is actually requested. Tests patch this function.
+    """
+    import warnings
+
+    import litellm
+
+    litellm.suppress_debug_info = True
+    litellm.set_verbose = False      # type: ignore[attr-defined]
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+    os.environ.setdefault("LITELLM_LOG", "ERROR")
+    return litellm.completion(**kwargs)
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def get_explanation(
@@ -115,14 +136,6 @@ def get_explanation(
     config        : loaded config dict (provider, model, api_key, …).
     deep_context  : pre-built graph context string (required when mode="deep").
     """
-    import warnings
-    import litellm
-    from litellm import completion
-    litellm.suppress_debug_info = True
-    litellm.set_verbose = False      # type: ignore[attr-defined]
-    warnings.filterwarnings("ignore", category=DeprecationWarning)
-    os.environ.setdefault("LITELLM_LOG", "ERROR")
-
     provider_key  = config["provider"]
     provider_info = PROVIDERS[provider_key]
 
@@ -159,7 +172,7 @@ def get_explanation(
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_message},
         ],
-        temperature=0.4,
+        temperature=_TEMPERATURE,
         max_tokens=max_tokens,
     )
 
