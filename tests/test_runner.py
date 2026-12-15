@@ -6,9 +6,7 @@ on whichever platform CI runs on.  We use `python -c "..."` for every test
 because it is the only truly portable way to exercise stdout/stderr/exit-codes
 without relying on shell built-ins that differ between cmd.exe and /bin/sh.
 """
-import sys
 
-import pytest
 
 from debug404.runner import run_command
 

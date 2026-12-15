@@ -67,12 +67,10 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
-from typing import Tuple
-
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def run_command(command: str) -> Tuple[int, str]:
+def run_command(command: str) -> tuple[int, str]:
     """
     Execute *command* in a system shell, stream stdout live, capture stderr.
 

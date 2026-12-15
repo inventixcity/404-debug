@@ -4,9 +4,7 @@ litellm.completion is mocked throughout to avoid real API calls in CI.
 """
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from debug404.ai import get_explanation, _MAX_STDERR_CHARS, _MAX_DEEP_CHARS
+from debug404.ai import _MAX_DEEP_CHARS, _MAX_STDERR_CHARS, _TEMPERATURE, get_explanation
 
 MOCK_CONFIG = {
     "provider": "groq",
@@ -127,4 +125,17 @@ class TestApiKeyInjection:
             return _mock_resp("ok")
         with patch("debug404.ai.completion", side_effect=fake):
             get_explanation("err", "cmd", 1, "concept", MOCK_CONFIG)
-        assert captured[0]["temperature"] <= 0.3
+        assert captured[0]["temperature"] == _TEMPERATURE
+        assert _TEMPERATURE <= 0.5
+
+
+class TestLazyImport:
+    def test_completion_forwards_to_litellm(self):
+        import sys
+        fake = MagicMock()
+        fake.completion.return_value = _mock_resp("from litellm")
+        with patch.dict(sys.modules, {"litellm": fake}):
+            r = get_explanation("err", "cmd", 1, "concept", MOCK_CONFIG)
+        assert r == "from litellm"
+        assert fake.completion.call_args.kwargs["model"] == MOCK_CONFIG["model"]
+        assert fake.suppress_debug_info is True

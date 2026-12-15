@@ -1,14 +1,11 @@
 """
 Tests for graph.py — project error graph CRUD and logic.
 """
-import json
-from pathlib import Path
 
 import pytest
 
 from debug404 import graph as gph
-from debug404.error_parser import ParsedError, parse_error
-
+from debug404.error_parser import ParsedError
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 

@@ -34,11 +34,9 @@ into an LLM prompt.
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 from debug404.error_parser import ParsedError
 
@@ -48,24 +46,24 @@ GRAPH_FILE = "error_graph.json"
 
 # ── Public helpers ────────────────────────────────────────────────────────────
 
-def graph_path(cwd: Optional[Path] = None) -> Path:
+def graph_path(cwd: Path | None = None) -> Path:
     base = cwd or Path.cwd()
     return base / GRAPH_DIR / GRAPH_FILE
 
 
-def load_graph(cwd: Optional[Path] = None) -> dict:
+def load_graph(cwd: Path | None = None) -> dict:
     """Load the graph from disk, returning an empty skeleton if not found."""
     path = graph_path(cwd)
     if path.exists():
         try:
-            with open(path, "r", encoding="utf-8") as fh:
+            with open(path, encoding="utf-8") as fh:
                 return json.load(fh)
         except (json.JSONDecodeError, OSError):
             pass   # corrupted → return fresh graph
     return _empty_graph(cwd or Path.cwd())
 
 
-def save_graph(graph: dict, cwd: Optional[Path] = None) -> None:
+def save_graph(graph: dict, cwd: Path | None = None) -> None:
     """Persist the graph to disk, creating the .404debug/ directory if needed."""
     path = graph_path(cwd)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +80,7 @@ def add_error(
     exit_code: int,
     stderr: str,
     parsed: ParsedError,
-    ai_explanation: Optional[str] = None,
+    ai_explanation: str | None = None,
     mode_used: str = "concept",
 ) -> dict:
     """
@@ -119,7 +117,7 @@ def add_error(
     new_edges: list[dict]      = []
 
     # ── Check for recurrence (same fingerprint, still open) ──────────────────
-    recurring_match: Optional[dict] = None
+    recurring_match: dict | None = None
     for node in existing_nodes:
         if (
             node.get("state") != "fixed"
@@ -193,7 +191,8 @@ def auto_mark_fixed_on_success(graph: dict, command: str) -> list[str]:
     base_cmd = command.strip()
     fixed_ids: list[str] = []
     for node in graph.get("nodes", []):
-        if node.get("state") in ("open", "recurring") and node.get("command", "").strip() == base_cmd:
+        is_open = node.get("state") in ("open", "recurring")
+        if is_open and node.get("command", "").strip() == base_cmd:
             node["state"]    = "fixed"
             node["fixed_at"] = _now_iso()
             fixed_ids.append(node["id"])
@@ -332,7 +331,7 @@ def _fingerprint(node: dict) -> str:
     )
 
 
-def _most_recent_node(nodes: list[dict], exclude_id: str) -> Optional[dict]:
+def _most_recent_node(nodes: list[dict], exclude_id: str) -> dict | None:
     for node in reversed(nodes):
         if node["id"] != exclude_id:
             return node
