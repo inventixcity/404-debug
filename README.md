@@ -88,15 +88,16 @@ It also builds a **persistent project error graph** — a log of every error you
 
 ## 🌐 Supported Languages
 
-The error parser automatically detects the language from your command and stderr output:
+The error parser automatically detects the language from your command and stderr output. Program names are matched as whole words, so `./success` is not mistaken for `cc`:
 
 | Language | Detection | Error types detected |
 |---|---|---|
 | **Python** | `python`, `python3`, `Traceback` in stderr | NameError, TypeError, SyntaxError, ImportError, and all built-in exceptions |
-| **C / C++** | `gcc`, `g++`, `clang` | Compile errors, linker errors (undefined reference) |
+| **Go** | `go build`, `go run`, `go test`, `go install`, or a `# package` header in stderr | Compiler errors with the `.go` file and line |
+| **C / C++** | `gcc`, `g++`, `clang`, `cc` | Compile errors, linker errors (undefined reference) |
 | **Java** | `javac`, `java` | Compile errors, runtime exceptions |
 | **Rust** | `cargo`, `rustc` | Compiler errors with error codes (E0xxx) |
-| **JavaScript / Node** | `node`, `npm`, `npx`, `deno` | TypeError, ReferenceError, SyntaxError |
+| **JavaScript / Node** | `node`, `npm`, `npx`, `pnpm`, `yarn`, `deno`, `bun` | TypeError, ReferenceError, SyntaxError |
 | **Make** | `make` | Build system failures |
 | **Any program** | Exit code ≠ 0 | Generic fallback — captures last line of stderr |
 
@@ -567,6 +568,10 @@ f404 npx ts-node index.ts
 # Rust
 f404 cargo build
 f404 cargo run
+
+# Go
+f404 go build ./...
+f404 go test ./...
 
 # Make / build systems
 f404 make
