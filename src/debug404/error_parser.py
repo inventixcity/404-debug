@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 from dataclasses import dataclass
 
 
@@ -204,36 +205,68 @@ def _basename(path: str) -> str:
     return path.replace("\\", "/").split("/")[-1]
 
 
+_PYTHON_EXE = re.compile(r"^(?:python[\d.]*|py)$")
+# gcc, g++, clang, clang++, cc and c++, with an optional version suffix
+# (gcc-13) or target prefix (x86_64-w64-mingw32-gcc).
+_CPP_EXE = re.compile(r"(?:^|-)(?:gcc|g\+\+|clang|clang\+\+|cc|c\+\+)(?:-\d[\d.]*)?$")
+_JS_EXE = frozenset({"node", "nodejs", "nodemon", "npm", "npx", "pnpm", "yarn", "deno", "bun"})
+
+
+def _command_tokens(command: str) -> list[str]:
+    """
+    Split *command* into lowercase program names: each token's basename,
+    without a Windows ``.exe`` suffix. Detectors compare whole tokens so
+    that ``cc`` does not match ``success.py`` and ``node`` does not match
+    ``nodes.txt``.
+    """
+    # Backslashes are Windows path separators here, not shell escapes.
+    unix_style = command.replace("\\", "/")
+    try:
+        parts = shlex.split(unix_style)
+    except ValueError:
+        parts = unix_style.split()
+    tokens = []
+    for part in parts:
+        name = _basename(part).lower()
+        if name.endswith(".exe"):
+            name = name[:-4]
+        tokens.append(name)
+    return tokens
+
+
 def _guess_language(command: str) -> str:
-    cmd = command.lower()
-    if "python" in cmd:
+    tokens = _command_tokens(command)
+    if any(_PYTHON_EXE.match(t) for t in tokens):
         return "python"
-    if "g++" in cmd or "gcc" in cmd:
+    if any(_CPP_EXE.search(t) for t in tokens):
         return "cpp"
-    if "javac" in cmd or "java " in cmd:
+    if "javac" in tokens or "java" in tokens:
         return "java"
-    if "cargo" in cmd or "rustc" in cmd:
+    if "cargo" in tokens or "rustc" in tokens:
         return "rust"
-    if "node" in cmd or "npm" in cmd:
+    if any(t in _JS_EXE for t in tokens):
         return "javascript"
     return "unknown"
 
 
 def _is_python(command: str, stderr: str) -> bool:
-    return "python" in command.lower() or 'File "' in stderr or "Traceback" in stderr
+    tokens = _command_tokens(command)
+    return any(_PYTHON_EXE.match(t) for t in tokens) or 'File "' in stderr or "Traceback" in stderr
 
 
 def _is_cpp(command: str, stderr: str) -> bool:
-    return any(x in command.lower() for x in ("g++", "gcc", "clang", "cc"))
+    return any(_CPP_EXE.search(t) for t in _command_tokens(command))
 
 
 def _is_java(command: str, stderr: str) -> bool:
-    return any(x in command.lower() for x in ("javac", "java ")) or ".java:" in stderr
+    tokens = _command_tokens(command)
+    return "javac" in tokens or "java" in tokens or ".java:" in stderr
 
 
 def _is_rust(command: str, stderr: str) -> bool:
-    return any(x in command.lower() for x in ("cargo", "rustc")) or "error[E" in stderr
+    tokens = _command_tokens(command)
+    return "cargo" in tokens or "rustc" in tokens or "error[E" in stderr
 
 
 def _is_js(command: str, stderr: str) -> bool:
-    return any(x in command.lower() for x in ("node", "npm", "npx", "deno"))
+    return any(t in _JS_EXE for t in _command_tokens(command))

@@ -121,3 +121,52 @@ class TestGenericFallback:
         assert isinstance(r, ParsedError)
         assert r.error_type  # not empty
         assert r.fingerprint  # always set
+
+
+class TestCommandTokens:
+    CPP_STDERR = "main.c:4:1: error: expected ';' before '}' token\n"
+
+    def test_cc_inside_a_word_is_not_cpp(self):
+        stderr = "main.c:4:1: error: something odd\n"
+        for command in ("./success", "python3 access_check.py", "make accept"):
+            r = parse_error(stderr, command)
+            assert r.language != "cpp", command
+            assert r.error_type != "CompileError", command
+
+    def test_cc_as_a_program_is_cpp(self):
+        for command in (
+            "cc main.c",
+            "gcc-13 -Wall main.c",
+            "x86_64-w64-mingw32-gcc main.c",
+            "clang++ -std=c++20 main.c",
+            r"C:\msys64\ucrt64\bin\gcc.exe main.c",
+        ):
+            r = parse_error(self.CPP_STDERR, command)
+            assert r.language == "cpp", command
+            assert r.file_hint == "main.c", command
+            assert r.line_hint == 4, command
+
+    def test_python_must_be_a_program_name(self):
+        r = parse_error("boom\n", "./run-python-tests.sh")
+        assert r.language == "unknown"
+        assert parse_error("boom\n", "python3.12 app.py").language == "python"
+        assert parse_error("boom\n", r"C:\Python312\python.exe app.py").language == "python"
+
+    def test_node_must_be_a_program_name(self):
+        assert parse_error("boom\n", "cat nodes.txt").language == "unknown"
+        r = parse_error("TypeError: x is not a function\n", "npx tsx app.ts")
+        assert r.language == "javascript"
+        assert r.error_type == "TypeError"
+
+    def test_java_must_be_a_program_name(self):
+        assert parse_error("boom\n", "./javadoc-lint").language == "unknown"
+        assert parse_error("boom\n", "java -jar app.jar").language == "java"
+
+    def test_unbalanced_quotes_do_not_raise(self):
+        r = parse_error(self.CPP_STDERR, "gcc 'main.c")
+        assert r.language == "cpp"
+
+    def test_segfault_language_uses_tokens(self):
+        r = parse_error("Segmentation fault (core dumped)", "./access_test")
+        assert r.error_type == "SegmentationFault"
+        assert r.language == "unknown"
