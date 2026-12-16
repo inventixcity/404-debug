@@ -1,7 +1,7 @@
 """
 Tests for error_parser.py — stderr classification.
 """
-from debug404.error_parser import ParsedError, parse_error
+from debug404.error_parser import ParsedError, _make_fp, parse_error
 
 
 class TestPythonErrors:
@@ -170,3 +170,119 @@ class TestCommandTokens:
         r = parse_error("Segmentation fault (core dumped)", "./access_test")
         assert r.error_type == "SegmentationFault"
         assert r.language == "unknown"
+
+
+class TestGoErrors:
+    def test_build_error_with_package_header(self):
+        stderr = (
+            "# example.com/shop/cart\n"
+            "./cart.go:14:9: undefined: totl\n"
+        )
+        r = parse_error(stderr, "go build ./...")
+        assert r.language   == "go"
+        assert r.error_type == "CompileError"
+        assert r.file_hint  == "cart.go"
+        assert r.line_hint  == 14
+        assert r.summary    == "CompileError: undefined: totl"
+        assert r.fingerprint == _make_fp("CompileError", "cart.go", 14)
+
+    def test_first_of_several_diagnostics_is_selected(self):
+        stderr = (
+            "# example.com/shop/cart\n"
+            "cart/cart.go:14:9: undefined: totl\n"
+            "cart/cart.go:20:2: declared and not used: n\n"
+            "cart/price.go:3:8: \"strconv\" imported and not used\n"
+        )
+        r = parse_error(stderr, "go run ./cmd/shop")
+        assert r.file_hint == "cart.go"
+        assert r.line_hint == 14
+        assert r.summary   == "CompileError: undefined: totl"
+
+    def test_go_test_build_failure(self):
+        stderr = (
+            "# example.com/shop/cart [example.com/shop/cart.test]\n"
+            "./cart_test.go:31:15: not enough arguments in call to Total\n"
+            "FAIL\texample.com/shop/cart [build failed]\n"
+        )
+        r = parse_error(stderr, "go test -run TestTotal ./cart")
+        assert r.language   == "go"
+        assert r.file_hint  == "cart_test.go"
+        assert r.line_hint  == 31
+        assert r.summary    == "CompileError: not enough arguments in call to Total"
+
+    def test_windows_paths(self):
+        stderr = (
+            "# example.com/shop\r\n"
+            "C:\\Users\\dev\\My Projects\\shop\\main.go:7:2: undefined: run\r\n"
+        )
+        r = parse_error(stderr, r"C:\Go\bin\go.exe build .")
+        assert r.language  == "go"
+        assert r.file_hint == "main.go"
+        assert r.line_hint == 7
+        assert r.summary   == "CompileError: undefined: run"
+
+        r = parse_error(".\\main.go:9:1: syntax error: unexpected }\n", "go build")
+        assert r.file_hint == "main.go"
+        assert r.line_hint == 9
+
+    def test_location_without_column(self):
+        r = parse_error("./main.go:5: missing return\n", "go build")
+        assert r.file_hint == "main.go"
+        assert r.line_hint == 5
+
+    def test_go_output_from_a_build_script(self):
+        stderr = (
+            "# example.com/shop\n"
+            "./main.go:7:2: undefined: run\n"
+            "make: *** [Makefile:3: build] Error 1\n"
+        )
+        r = parse_error(stderr, "make build")
+        assert r.language  == "go"
+        assert r.file_hint == "main.go"
+        assert r.line_hint == 7
+
+    def test_test_failures_and_panics_are_not_compile_errors(self):
+        stderr = (
+            "--- FAIL: TestTotal (0.00s)\n"
+            "    cart_test.go:12: got 3, want 4\n"
+            "FAIL\n"
+            "FAIL\texample.com/shop/cart\t0.002s\n"
+        )
+        r = parse_error(stderr, "go test ./cart")
+        assert r.language   == "go"
+        assert r.error_type == "RuntimeError"
+        assert r.file_hint is None
+        assert r.summary    == "FAIL\texample.com/shop/cart\t0.002s"
+
+        stderr = (
+            "panic: runtime error: index out of range [3] with length 3\n\n"
+            "goroutine 1 [running]:\n"
+            "main.main()\n"
+            "\t/home/dev/shop/main.go:9 +0x1d\n"
+        )
+        r = parse_error(stderr, "go run .")
+        assert r.error_type == "RuntimeError"
+        assert r.file_hint is None
+
+    def test_unrelated_output_mentioning_go_or_cc(self):
+        for command in ("cargo build", "./go-server", "mongod", "echo go", "go version"):
+            r = parse_error("error: something went wrong\n", command)
+            assert r.language != "go", command
+
+        r = parse_error("./main.go:7:2: undefined: run\n", "python3 lint.py")
+        assert r.language == "python"
+
+        # A .go location without the package header is not enough on its own.
+        r = parse_error("see ./main.go:7:2: for details\n", "./deploy")
+        assert r.language == "unknown"
+
+    def test_go_is_not_mistaken_for_cpp(self):
+        stderr = "# example.com/shop\n./main.go:7:2: undefined: run\n"
+        r = parse_error(stderr, "go build -ldflags=-s -o success .")
+        assert r.language == "go"
+        assert parse_error("boom\n", "./go-cc-wrapper").language == "unknown"
+
+    def test_segfault_in_go_program_reports_go(self):
+        r = parse_error("Segmentation fault (core dumped)\n", "go run .")
+        assert r.error_type == "SegmentationFault"
+        assert r.language   == "go"

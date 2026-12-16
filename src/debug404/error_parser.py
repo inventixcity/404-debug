@@ -1,7 +1,7 @@
 """
 Lightweight stderr error classifier — no external dependencies.
 
-Parses common error patterns from Python, C/C++, Java, Rust, JavaScript,
+Parses common error patterns from Python, Go, C/C++, Java, Rust, JavaScript,
 and generic programs to extract a structured error summary used by the graph.
 
 Design constraints
@@ -38,6 +38,17 @@ _PYTHON_FILE_LINE = re.compile(r'File "(.+?)", line (\d+)')
 _PYTHON_ERROR     = re.compile(
     r'^(\w+(?:Error|Exception|Warning|Interrupt|Signal|Exit|Fault)):?(.*)$', re.MULTILINE
 )
+
+# Go compiler diagnostics: an optional "# package" header, then one line per
+# error as path.go:line:col: message (the column is missing in some older
+# releases). Paths can be relative (./main.go, .\main.go) or absolute,
+# including a Windows drive letter. Indented lines are test logs or panic
+# traces, not compiler output.
+_GO_PKG_HEADER    = re.compile(r'^# \S+', re.MULTILINE)
+_GO_ERROR         = re.compile(
+    r'^((?:[A-Za-z]:)?[^\s:][^:\n]*\.go):(\d+)(?::\d+)?:\s+(.+)$', re.MULTILINE
+)
+_GO_COMPILING_SUBCOMMANDS = frozenset({"build", "run", "test", "install"})
 
 _CPP_ERROR        = re.compile(r'^(.+?):(\d+):\d+:\s+(?:fatal\s+)?error:\s+(.+)$', re.MULTILINE)
 _CPP_LINK_ERROR   = re.compile(
@@ -100,6 +111,23 @@ def parse_error(stderr: str, command: str) -> ParsedError:
         if m_file:
             result.file_hint = _basename(m_file.group(1))
             result.line_hint = int(m_file.group(2))
+
+        result.fingerprint = _make_fp(result.error_type, result.file_hint, result.line_hint)
+        return result
+
+    # ── Go ────────────────────────────────────────────────────────────────────
+    if _is_go(command, stderr):
+        result.language = "go"
+
+        m = _GO_ERROR.search(stderr)
+        if m:
+            result.error_type = "CompileError"
+            result.file_hint  = _basename(m.group(1))
+            result.line_hint  = int(m.group(2))
+            result.summary    = f"CompileError: {m.group(3).strip()}"[:120]
+        else:
+            lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+            result.summary = lines[-1][:120] if lines else "Non-zero exit"
 
         result.fingerprint = _make_fp(result.error_type, result.file_hint, result.line_hint)
         return result
@@ -238,6 +266,8 @@ def _guess_language(command: str) -> str:
     tokens = _command_tokens(command)
     if any(_PYTHON_EXE.match(t) for t in tokens):
         return "python"
+    if _is_go_command(tokens):
+        return "go"
     if any(_CPP_EXE.search(t) for t in tokens):
         return "cpp"
     if "javac" in tokens or "java" in tokens:
@@ -252,6 +282,22 @@ def _guess_language(command: str) -> str:
 def _is_python(command: str, stderr: str) -> bool:
     tokens = _command_tokens(command)
     return any(_PYTHON_EXE.match(t) for t in tokens) or 'File "' in stderr or "Traceback" in stderr
+
+
+def _is_go_command(tokens: list[str]) -> bool:
+    """True for ``go build``, ``go run``, ``go test`` or ``go install``."""
+    return any(
+        tok == "go" and nxt in _GO_COMPILING_SUBCOMMANDS
+        for tok, nxt in zip(tokens, tokens[1:])
+    )
+
+
+def _is_go(command: str, stderr: str) -> bool:
+    # A build script (make, a shell script) can run the Go compiler too: its
+    # output starts with a "# package" header followed by .go locations.
+    return _is_go_command(_command_tokens(command)) or bool(
+        _GO_PKG_HEADER.search(stderr) and _GO_ERROR.search(stderr)
+    )
 
 
 def _is_cpp(command: str, stderr: str) -> bool:
