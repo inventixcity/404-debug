@@ -211,19 +211,61 @@ def _do_run(command: str, mode: str, silent: bool) -> None:
     raise typer.Exit(code=exit_code)
 
 
+# ── Mode precedence ───────────────────────────────────────────────────────────
+
+_MODES = ("concept", "guide", "deep")
+_DEFAULT_MODE = "concept"
+
+
+def _resolve_mode(mode: str | None, deep: bool) -> str:
+    """
+    Pick the explanation mode for a run.
+
+    ``--deep`` wins, then an explicit ``--mode``, then the mode saved in the
+    configuration, then the built-in default.  An explicit mode that is not
+    known is an error; an unknown saved mode falls back to the default.
+    """
+    if mode is not None and mode not in _MODES:
+        print_error(
+            f"Unknown mode '{mode}'.  Choose [yellow]concept[/yellow], "
+            "[green]guide[/green], or [magenta]deep[/magenta]."
+        )
+        raise typer.Exit(code=1)
+    if deep:
+        return "deep"
+    if mode is not None:
+        return mode
+    if cfg.config_exists():
+        try:
+            saved = cfg.load_config().get("mode")
+        except (OSError, ValueError):
+            saved = None
+        if saved in _MODES:
+            return saved
+    return _DEFAULT_MODE
+
+
 # ── `f404 run` (explicit subcommand, supports --mode / --deep / --silent) ─────
 
 @app.command(
     "run",
-    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    # Options are only read before the command; everything from the first
+    # command word on (e.g. the -m in `python -m pytest`) belongs to it.
+    context_settings={
+        "allow_extra_args": True,
+        "ignore_unknown_options": True,
+        "allow_interspersed_args": False,
+    },
 )
 def run_cmd(
     ctx: typer.Context,
-    mode: str = typer.Option(
-        "concept", "--mode", "-m",
+    # None means --mode was not given, so the saved default applies.
+    mode: Optional[str] = typer.Option(  # noqa: UP045
+        None, "--mode", "-m",
+        show_default=False,
         help=(
-            "AI mode:\n\n"
-            "  [yellow]concept[/yellow] — mentor explains WHY (default)\n\n"
+            "AI mode (defaults to the mode saved by [bold]f404 config init[/bold]):\n\n"
+            "  [yellow]concept[/yellow] — mentor explains WHY (built-in default)\n\n"
             "  [green]guide[/green]   — direct step-by-step fix\n\n"
             "  [magenta]deep[/magenta]    — full project error graph context"
         ),
@@ -254,22 +296,7 @@ def run_cmd(
         print_error("No command provided.  Usage: [bold]f404 run <command>[/bold]")
         raise typer.Exit(code=1)
 
-    effective_mode = "deep" if deep else mode
-    if effective_mode not in ("concept", "guide", "deep"):
-        print_error(
-            f"Unknown mode '{effective_mode}'.  Choose [yellow]concept[/yellow], "
-            "[green]guide[/green], or [magenta]deep[/magenta]."
-        )
-        raise typer.Exit(code=1)
-
-    # Fall back to config default if --mode wasn't explicitly passed
-    if effective_mode == "concept" and "--mode" not in ctx.args and "-m" not in ctx.args:
-        if cfg.config_exists():
-            try:
-                effective_mode = cfg.load_config().get("mode", "concept")
-            except Exception:
-                pass
-
+    effective_mode = _resolve_mode(mode, deep)
     _do_run(" ".join(ctx.args), effective_mode, silent)
 
 
