@@ -132,11 +132,11 @@ def info_cmd() -> None:
 # ── Core run logic ────────────────────────────────────────────────────────────
 
 def _do_run(command: str, mode: str, silent: bool) -> None:
-    """Execute *command* and trigger AI explanation on non-zero exit."""
-    if not cfg.config_exists():
-        print_error("No configuration found.  Run [bold cyan]f404 config init[/bold cyan] first.")
-        raise typer.Exit(code=1)
+    """Execute *command* and trigger AI explanation on non-zero exit.
 
+    Configuration is only needed to explain a failure, so successful and
+    ``--silent`` runs work before ``f404 config init``.
+    """
     print_run_header(command)
     exit_code, stderr_text = runner.run_command(command)
 
@@ -158,6 +158,13 @@ def _do_run(command: str, mode: str, silent: bool) -> None:
 
     if not stderr_text.strip():
         print_info("No stderr captured — nothing to send to the AI.")
+        raise typer.Exit(code=exit_code)
+
+    if not cfg.config_exists():
+        print_error(
+            "No configuration found, so this error cannot be explained.  "
+            "Run [bold cyan]f404 config init[/bold cyan] to set up an AI provider."
+        )
         raise typer.Exit(code=exit_code)
 
     try:
