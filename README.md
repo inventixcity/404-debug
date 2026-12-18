@@ -669,7 +669,7 @@ f404 --silent python script.py
 f404 -s python script.py
 ```
 
-Runs the command normally and exits. Exit code is preserved.
+Runs the command normally and exits. Exit code is preserved. This works before `f404 config init`, since no AI provider is needed.
 
 ---
 
@@ -943,9 +943,9 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 
 ---
 
-### `No configuration found. Run f404 config init first.`
+### `No configuration found, so this error cannot be explained.`
 
-You haven't run the setup wizard yet.
+You haven't run the setup wizard yet. Commands still run and keep their exit code, and successful or `--silent` runs need no configuration; only the explanation of a failure does.
 
 ```bash
 f404 config init
