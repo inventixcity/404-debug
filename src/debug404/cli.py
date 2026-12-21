@@ -22,6 +22,8 @@ Command tree
 
 from __future__ import annotations
 
+import json
+import sys
 from typing import Optional
 
 import typer
@@ -39,6 +41,7 @@ from debug404.error_parser import parse_error
 from debug404.ui import (
     S_DEEP,
     console,
+    err_console,
     print_error,
     print_error_exit,
     print_info,
@@ -218,6 +221,48 @@ def _do_run(command: str, mode: str, silent: bool) -> None:
     raise typer.Exit(code=exit_code)
 
 
+# ── Machine-readable run (`f404 run --json`) ────────────────────────────────
+
+JSON_SCHEMA_VERSION = 1
+
+
+def _diagnostic_to_dict(stderr_text: str, command: str) -> dict | None:
+    """The locally parsed diagnostic for a failure, or None without stderr."""
+    if not stderr_text.strip():
+        return None
+    parsed = parse_error(stderr_text, command)
+    return {
+        "error_type":  parsed.error_type,
+        "language":    parsed.language,
+        "file":        parsed.file_hint,
+        "line":        parsed.line_hint,
+        "summary":     parsed.summary,
+        "fingerprint": parsed.fingerprint,
+    }
+
+
+def _do_run_json(command: str) -> None:
+    """
+    Execute *command* and print exactly one JSON object on stdout.
+
+    The child's stdout and stderr are both streamed live to our stderr, so
+    stdout can be fed straight to a JSON parser.  The diagnostic comes from
+    the local parser only: no configuration, AI request or graph write is
+    involved, so this works on a fresh install.  Our exit status is the
+    child's.
+    """
+    exit_code, stderr_text = runner.run_command(command, stdout_to_stderr=True)
+    result = {
+        "version":   JSON_SCHEMA_VERSION,
+        "command":   command,
+        "exit_code": exit_code,
+        "diagnostic": None if exit_code == 0 else _diagnostic_to_dict(stderr_text, command),
+    }
+    sys.stdout.write(json.dumps(result) + "\n")
+    sys.stdout.flush()
+    raise typer.Exit(code=exit_code)
+
+
 # ── Mode precedence ───────────────────────────────────────────────────────────
 
 _MODES = ("concept", "guide", "deep")
@@ -285,6 +330,13 @@ def run_cmd(
         False, "--silent", "-s",
         help="Run the command normally — skip AI analysis.",
     ),
+    json_output: bool = typer.Option(
+        False, "--json",
+        help=(
+            "Print one JSON result (command, exit code, parsed diagnostic) on "
+            "stdout and stream the command's own output to stderr.  No AI call."
+        ),
+    ),
 ) -> None:
     """
     Wrap and execute a command.  On error, AI explains what went wrong.
@@ -298,10 +350,24 @@ def run_cmd(
       [cyan]f404 run --deep python main.py[/cyan]
 
       [cyan]f404 run "make build && ./run_tests.sh"[/cyan]
+
+      [cyan]f404 run --json python main.py[/cyan]
     """
     if not ctx.args:
-        print_error("No command provided.  Usage: [bold]f404 run <command>[/bold]")
+        if json_output:
+            # Keep stdout empty rather than printing a styled message on it.
+            err_console.print("No command provided.  Usage: f404 run --json <command>")
+        else:
+            print_error("No command provided.  Usage: [bold]f404 run <command>[/bold]")
         raise typer.Exit(code=1)
+
+    if json_output:
+        if mode is not None or deep:
+            raise typer.BadParameter(
+                "--json reports the local diagnostic only and takes no AI mode.",
+                param_hint="--json",
+            )
+        _do_run_json(" ".join(ctx.args))
 
     effective_mode = _resolve_mode(mode, deep)
     _do_run(" ".join(ctx.args), effective_mode, silent)
