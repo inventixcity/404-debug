@@ -673,6 +673,24 @@ Runs the command normally and exits. Exit code is preserved. This works before `
 
 ---
 
+#### Machine-readable output
+
+```bash
+f404 run --json python script.py
+```
+
+Prints exactly one JSON object on stdout and streams the command's own stdout and stderr to stderr, so a script can parse stdout directly. The exit code is the command's. The diagnostic comes from the local parser, so no configuration or AI call is needed, and nothing is written to the error graph:
+
+```json
+{"version": 1, "command": "python script.py", "exit_code": 1,
+ "diagnostic": {"error_type": "KeyError", "language": "python", "file": "script.py",
+                "line": 3, "summary": "KeyError: 'k'", "fingerprint": "f817ee421f"}}
+```
+
+`diagnostic` is `null` when the command succeeds or fails without writing to stderr. `--json` cannot be combined with `--mode` or `--deep`.
+
+---
+
 ### The Project Error Graph
 
 Every time a command fails, `f404` logs the error to a graph file:
@@ -740,6 +758,7 @@ f404 [run] <command>         Wrap and run a command. 'run' is optional.
                deep          AI gets full project error history
   --deep / -d                Shorthand for --mode deep
   --silent / -s              Run without AI analysis
+  --json                     (run only) Print one JSON result, no AI
 
 f404 config init             First-time setup wizard.
 f404 config update           Change provider, model, API key, or mode.
