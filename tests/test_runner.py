@@ -83,3 +83,26 @@ class TestEdgeCases:
         assert len(stderr) > 0
         # Our runner decodes bytes as UTF-8, so the characters must survive intact.
         assert "エラー" in stderr   # エラー
+
+
+class TestStdoutRouting:
+    def test_stdout_goes_to_stdout_by_default(self, capfd):
+        run_command('python -c "print(\'child-out\')"')
+        out, err = capfd.readouterr()
+        assert "child-out" in out
+        assert "child-out" not in err
+
+    def test_stdout_can_be_forwarded_to_stderr(self, capfd):
+        code, stderr = run_command(
+            'python -c "import sys; print(\'child-out\'); '
+            "sys.stderr.write('child-err'); sys.exit(3)\"",
+            stdout_to_stderr=True,
+        )
+        out, err = capfd.readouterr()
+        assert code == 3
+        assert out == ""
+        assert "child-out" in err
+        assert "child-err" in err
+        # Only the child's own stderr is captured for analysis.
+        assert "child-out" not in stderr
+        assert "child-err" in stderr

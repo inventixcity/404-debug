@@ -70,7 +70,7 @@ import threading
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def run_command(command: str) -> tuple[int, str]:
+def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, str]:
     """
     Execute *command* in a system shell, stream stdout live, capture stderr.
 
@@ -79,6 +79,9 @@ def run_command(command: str) -> tuple[int, str]:
     command : str
         Full shell command string, e.g. ``"python script.py"`` or
         ``"g++ main.cpp -o out && ./out"``.
+    stdout_to_stderr : bool
+        Forward the child's stdout to our stderr instead of our stdout, so
+        that our own stdout carries nothing but a machine-readable result.
 
     Returns
     -------
@@ -103,10 +106,12 @@ def run_command(command: str) -> tuple[int, str]:
     # parent process's stdout binary buffer. Using iter() with a sentinel value
     # of b"" is the canonical way to read until EOF without accidentally
     # blocking on an empty read that isn't EOF.
+    forward = _write_bytes_to_stderr if stdout_to_stderr else _write_bytes_to_stdout
+
     def _stream_stdout() -> None:
         try:
             for chunk in iter(lambda: proc.stdout.read(4096), b""):
-                _write_bytes_to_stdout(chunk)
+                forward(chunk)
         finally:
             # Always close the pipe end; this signals EOF to the OS.
             proc.stdout.close()
