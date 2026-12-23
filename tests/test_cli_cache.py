@@ -69,12 +69,15 @@ def _f404(project: Path, *args: str, fail: bool = False) -> subprocess.Completed
     env["F404_TEST_COUNTER"] = str(root / "requests.txt")
     env["F404_TEST_FAIL"] = "1" if fail else "0"
     env["COLUMNS"] = "200"
+    # Rich draws box characters; match the UTF-8 setup `python -m debug404` does on Windows.
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(
         [sys.executable, str(root / "launcher.py"), "run", *args, f"{PY} script.py"],
         cwd=project,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
 
