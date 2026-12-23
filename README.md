@@ -691,6 +691,14 @@ Prints exactly one JSON object on stdout and streams the command's own stdout an
 
 ---
 
+#### Repeated failures reuse their explanation
+
+When the same command fails again with exactly the same stderr, in the same mode and with the same provider and model, `f404` shows the explanation it saved last time instead of asking the AI again. The failure is still recorded in the error graph. Any change to the error output, the mode, the provider or the model asks afresh, and `--deep` always asks because its answer depends on the project history.
+
+Saved explanations live next to the graph in `.404debug/explanations.json`; only the 200 most recent are kept. Deleting the file is safe and simply clears them.
+
+---
+
 ### The Project Error Graph
 
 Every time a command fails, `f404` logs the error to a graph file:
