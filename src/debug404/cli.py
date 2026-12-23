@@ -34,7 +34,7 @@ from rich.rule import Rule
 from rich.status import Status
 from rich.table import Table
 
-from debug404 import __author__, __org__, __version__, ai, runner
+from debug404 import __author__, __org__, __version__, ai, explain_cache, runner
 from debug404 import config as cfg
 from debug404 import graph as gph
 from debug404.error_parser import parse_error
@@ -190,19 +190,37 @@ def _do_run(command: str, mode: str, silent: bool) -> None:
         else f"[bold cyan]Asking AI ({model_label})…[/bold cyan]"
     )
 
-    with Status(spinner_msg, spinner="dots", console=console):
-        try:
-            explanation = ai.get_explanation(
-                stderr=stderr_text,
-                command=command,
-                exit_code=exit_code,
-                mode=mode,
-                config=loaded_cfg,
-                deep_context=deep_context,
-            )
-        except Exception as exc:  # noqa: BLE001
-            print_error(f"AI call failed: {exc}")
-            raise typer.Exit(code=1) from exc
+    # Deep mode is never cached: its prompt carries the changing project history.
+    cache_key: str | None = None
+    if explain_cache.is_cacheable(mode):
+        cache_key = explain_cache.make_key(
+            fingerprint=parsed.fingerprint,
+            stderr=stderr_text,
+            command=command,
+            mode=mode,
+            provider=str(loaded_cfg.get("provider", "")),
+            model=str(loaded_cfg.get("model", "")),
+        )
+    explanation = explain_cache.lookup(cache_key) if cache_key else None
+
+    if explanation is not None:
+        print_info("Same failure as before — reusing the saved explanation.")
+    else:
+        with Status(spinner_msg, spinner="dots", console=console):
+            try:
+                explanation = ai.get_explanation(
+                    stderr=stderr_text,
+                    command=command,
+                    exit_code=exit_code,
+                    mode=mode,
+                    config=loaded_cfg,
+                    deep_context=deep_context,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print_error(f"AI call failed: {exc}")
+                raise typer.Exit(code=1) from exc
+        if cache_key:
+            explain_cache.store(cache_key, explanation)
 
     g = gph.add_error(
         graph=g,
