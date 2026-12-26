@@ -27,6 +27,24 @@ def _sample_parsed(error_type="NameError", file_hint="script.py", line=10) -> Pa
     return p
 
 
+def _leftover_temp_files(cwd):
+    return sorted(p.name for p in gph.graph_path(cwd).parent.glob("*.tmp"))
+
+
+def _save_one_node(cwd):
+    g = gph.load_graph(cwd)
+    g["nodes"].append({"id": "kept", "state": "open"})
+    gph.save_graph(g, cwd)
+
+
+def _assert_previous_graph(cwd):
+    """The graph from _save_one_node is still on disk and nothing is left over."""
+    g = gph.load_graph(cwd)
+    assert [n["id"] for n in g["nodes"]] == ["kept"]
+    assert g["stats"]["total"] == 1
+    assert _leftover_temp_files(cwd) == []
+
+
 # ── Load / Save ───────────────────────────────────────────────────────────────
 
 class TestLoadSave:
@@ -51,6 +69,64 @@ class TestLoadSave:
         g = gph.load_graph(nested)
         gph.save_graph(g, nested)
         assert gph.graph_path(nested).exists()
+
+    def test_save_writes_updated_stats(self, tmp_graph_dir):
+        g = gph.load_graph(tmp_graph_dir)
+        g["nodes"].append({"id": "a", "state": "open"})
+        g["nodes"].append({"id": "b", "state": "fixed"})
+        gph.save_graph(g, tmp_graph_dir)
+
+        g2 = gph.load_graph(tmp_graph_dir)
+        assert [n["id"] for n in g2["nodes"]] == ["a", "b"]
+        assert g2["stats"] == {"total": 2, "open": 1, "fixed": 1, "recurring": 0}
+        assert _leftover_temp_files(tmp_graph_dir) == []
+
+    def test_save_replaces_an_existing_graph(self, tmp_graph_dir):
+        g = gph.load_graph(tmp_graph_dir)
+        g["nodes"].append({"id": "old", "state": "open"})
+        gph.save_graph(g, tmp_graph_dir)
+        g["nodes"].append({"id": "new", "state": "recurring"})
+        gph.save_graph(g, tmp_graph_dir)
+
+        g2 = gph.load_graph(tmp_graph_dir)
+        assert [n["id"] for n in g2["nodes"]] == ["old", "new"]
+        assert g2["stats"]["total"] == 2
+        assert g2["stats"]["recurring"] == 1
+        assert _leftover_temp_files(tmp_graph_dir) == []
+
+    def test_interrupted_serialization_keeps_previous_graph(
+        self, tmp_graph_dir, monkeypatch
+    ):
+        _save_one_node(tmp_graph_dir)
+        g = gph.load_graph(tmp_graph_dir)
+        g["nodes"].append({"id": "lost", "state": "open"})
+
+        real_dump = gph.json.dump
+
+        def dump_then_fail(obj, fh, **kwargs):
+            fh.write('{"nodes": [')   # a partial document reaches the disk
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(gph.json, "dump", dump_then_fail)
+        with pytest.raises(KeyboardInterrupt):
+            gph.save_graph(g, tmp_graph_dir)
+        monkeypatch.setattr(gph.json, "dump", real_dump)
+
+        _assert_previous_graph(tmp_graph_dir)
+
+    def test_failed_replacement_keeps_previous_graph(self, tmp_graph_dir, monkeypatch):
+        _save_one_node(tmp_graph_dir)
+        g = gph.load_graph(tmp_graph_dir)
+        g["nodes"].append({"id": "lost", "state": "open"})
+
+        def refuse_replace(src, dst):
+            raise PermissionError("destination is locked")
+
+        monkeypatch.setattr(gph.os, "replace", refuse_replace)
+        with pytest.raises(PermissionError):
+            gph.save_graph(g, tmp_graph_dir)
+
+        _assert_previous_graph(tmp_graph_dir)
 
     def test_corrupted_json_returns_empty(self, tmp_graph_dir):
         path = gph.graph_path(tmp_graph_dir)
