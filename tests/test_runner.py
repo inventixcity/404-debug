@@ -138,7 +138,7 @@ class TestBoundedCapture:
         assert err.startswith("FIRST-ERR")
         assert err.rstrip().endswith("LAST-ERR")
         # Only a bounded excerpt was kept for analysis.
-        assert stderr.startswith("FIRST-ERR\n")
+        assert stderr.splitlines()[0] == "FIRST-ERR"
         assert stderr.rstrip().endswith("LAST-ERR")
         assert "bytes of output omitted" in stderr
         assert "err 010000 " not in stderr
