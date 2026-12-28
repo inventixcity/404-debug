@@ -34,6 +34,8 @@ into an LLM prompt.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -64,14 +66,27 @@ def load_graph(cwd: Path | None = None) -> dict:
 
 
 def save_graph(graph: dict, cwd: Path | None = None) -> None:
-    """Persist the graph to disk, creating the .404debug/ directory if needed."""
+    """
+    Persist the graph to disk, creating the .404debug/ directory if needed.
+
+    The graph is written to a temporary file beside the destination and then
+    moved over it with os.replace, so an interrupted save leaves the previous
+    graph intact instead of a truncated file that would load as empty.
+    """
     path = graph_path(cwd)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(graph, fh, indent=2, default=str)
     _update_stats(graph)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(graph, fh, indent=2, default=str)
+    fd, tmp = tempfile.mkstemp(prefix=".error_graph-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(graph, fh, indent=2, default=str)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def add_error(
