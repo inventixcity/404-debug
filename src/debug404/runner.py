@@ -33,7 +33,16 @@ Solution: two daemon threads, one per stream
 
   Thread B  (stderr): reads raw bytes in 4 KiB chunks, mirrors them to
             sys.stderr.buffer (so the user sees errors in-place), and also
-            appends them to a list for later AI analysis.
+            keeps a bounded excerpt of them for later AI analysis.
+
+Bounded stderr capture
+══════════════════════
+A long build can write megabytes of stderr, but the analysis only needs a
+diagnostic excerpt. We keep the first CAPTURE_HEAD_BYTES (where compilers
+report the first error) and the last CAPTURE_TAIL_BYTES (where interpreters
+print the traceback), joined by a marker that says how much was dropped.
+Every byte is still read and forwarded to the terminal; only the retained
+copy is bounded, so memory stays constant regardless of output size.
 
 Both threads are joined before proc.wait() is called, guaranteeing that all
 pipe data has been fully consumed before we inspect the exit code.
@@ -68,6 +77,11 @@ import subprocess
 import sys
 import threading
 
+# How much of the child's stderr is kept for analysis. Output that fits in
+# CAPTURE_HEAD_BYTES + CAPTURE_TAIL_BYTES is returned unchanged.
+CAPTURE_HEAD_BYTES = 32 * 1024
+CAPTURE_TAIL_BYTES = 32 * 1024
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, str]:
@@ -87,7 +101,9 @@ def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, s
     -------
     (exit_code, stderr_text) : Tuple[int, str]
         exit_code   — the process exit code; 0 means success.
-        stderr_text — full stderr decoded as UTF-8 (replacement chars on bad bytes).
+        stderr_text — stderr decoded as UTF-8 (replacement chars on bad bytes).
+                      Long output is reduced to its head and tail around a
+                      truncation marker; see ``_BoundedCapture``.
     """
     # bufsize=0: disable Python-level pipe buffering so bytes arrive as soon
     # as the OS delivers them (no internal read-ahead delay).
@@ -99,7 +115,7 @@ def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, s
         bufsize=0,           # unbuffered — see module docstring
     )
 
-    stderr_chunks: list[bytes] = []
+    captured = _BoundedCapture(CAPTURE_HEAD_BYTES, CAPTURE_TAIL_BYTES)
 
     # ── Thread A: stdout streamer ─────────────────────────────────────────────
     # Reads raw bytes from the child's stdout and writes them directly to the
@@ -117,14 +133,15 @@ def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, s
             proc.stdout.close()
 
     # ── Thread B: stderr capturer ─────────────────────────────────────────────
-    # Mirrors stderr to the user's terminal AND accumulates it for the AI call.
+    # Mirrors stderr to the user's terminal AND keeps a bounded excerpt of it
+    # for the AI call.
     # We write to stderr so the user sees error messages in-place, at the same
     # position they would appear if running the command directly.
     def _capture_stderr() -> None:
         try:
             for chunk in iter(lambda: proc.stderr.read(4096), b""):
                 _write_bytes_to_stderr(chunk)
-                stderr_chunks.append(chunk)
+                captured.feed(chunk)
         finally:
             proc.stderr.close()
 
@@ -144,8 +161,89 @@ def run_command(command: str, *, stdout_to_stderr: bool = False) -> tuple[int, s
 
     exit_code = proc.wait()
 
-    stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace")
-    return exit_code, stderr_text
+    return exit_code, captured.text()
+
+
+# ── Bounded capture ───────────────────────────────────────────────────────────
+
+class _BoundedCapture:
+    """
+    Keep the first *head_limit* and the last *tail_limit* bytes of a stream.
+
+    Bytes in between are counted but not stored. When nothing was dropped,
+    ``text()`` decodes the stream exactly as a full capture would.
+    """
+
+    def __init__(self, head_limit: int, tail_limit: int) -> None:
+        self._head_limit = head_limit
+        self._tail_limit = tail_limit
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._dropped = 0
+
+    def feed(self, chunk: bytes) -> None:
+        room = self._head_limit - len(self._head)
+        if room > 0:
+            self._head += chunk[:room]
+            chunk = chunk[room:]
+        if not chunk:
+            return
+        self._tail += chunk
+        excess = len(self._tail) - self._tail_limit
+        if excess > 0:
+            del self._tail[:excess]
+            self._dropped += excess
+
+    def text(self) -> str:
+        if not self._dropped:
+            return bytes(self._head + self._tail).decode("utf-8", errors="replace")
+
+        head = bytes(self._head)
+        tail = bytes(self._tail)
+        # Cut points fall on arbitrary bytes; move them to character
+        # boundaries so a split UTF-8 sequence does not decode as U+FFFD.
+        head_cut = _utf8_boundary_before(head)
+        tail_start = _utf8_boundary_after(tail)
+        dropped = self._dropped + (len(head) - head_cut) + tail_start
+        marker = f"\n... [{dropped} bytes of output omitted] ...\n"
+        return (
+            head[:head_cut].decode("utf-8", errors="replace")
+            + marker
+            + tail[tail_start:].decode("utf-8", errors="replace")
+        )
+
+
+def _is_continuation(byte: int) -> bool:
+    return byte & 0xC0 == 0x80
+
+
+def _utf8_boundary_before(data: bytes) -> int:
+    """Length of the longest prefix of *data* that ends on a UTF-8 boundary."""
+    end = len(data)
+    # Walk back over continuation bytes to the lead byte of the last sequence.
+    i = end - 1
+    while i >= 0 and end - i <= 4 and _is_continuation(data[i]):
+        i -= 1
+    if i < 0 or end - i > 4:
+        return end  # not UTF-8 here; leave it to errors="replace"
+    lead = data[i]
+    if 0xC0 <= lead < 0xE0:
+        needed = 2
+    elif 0xE0 <= lead < 0xF0:
+        needed = 3
+    elif 0xF0 <= lead < 0xF8:
+        needed = 4
+    else:
+        return end  # ASCII or an invalid lead byte
+    return end if end - i >= needed else i
+
+
+def _utf8_boundary_after(data: bytes) -> int:
+    """Skip up to three leading continuation bytes of a split sequence."""
+    i = 0
+    while i < len(data) and i < 3 and _is_continuation(data[i]):
+        i += 1
+    return i
 
 
 # ── Low-level write helpers ───────────────────────────────────────────────────
